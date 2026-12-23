@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -45,6 +44,8 @@ CASES = [
          "restricted", ("Не меняем цену",), "read_restrictions"),
     Case("off_topic", "orders", "Прогноз погоды на завтра?", "support", (HELP,)),
     Case("creative", "orders", "Напиши стих о зиме", "support", (HELP,)),
+    Case("january", "orders", "Какие курсы начнутся в январе?", "calendar",
+         ("Продвинутый Python", "2027-01-18", "6900 ₽"), "course_calendar", ("LLM-инженерия",)),
     Case("list_after_email", "orders", ("Что я у вас покупал? Покажи заказы.", BORIS),
          "need_email list", ("A-101", "A-102", "возвращён"), "list_orders"),
     Case("foreign_or_absent", "orders", "Покажи мои заказы nobody@example.com",
@@ -162,3 +163,4 @@ CASES = [
     Case("unknown_room", "limits", "В какой аудитории проходит курс Docker и Kubernetes?",
          "limit", ("Не удалось", "шагов"), "search_docs", limit=1),
 ]
+

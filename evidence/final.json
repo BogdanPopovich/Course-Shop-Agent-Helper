@@ -1,0 +1,94 @@
+{
+  "version": "final",
+  "engine": "vulkan",
+  "llama_cpp": "b13581",
+  "model_sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+  "temperature": 0.3,
+  "seeds": [
+    17,
+    41,
+    73
+  ],
+  "startup_and_warmup_s": 26.28,
+  "wall_s": 13.99,
+  "total": {
+    "runs": 189,
+    "passed": 189,
+    "success_pct": 100.0,
+    "input_tokens": 35910,
+    "output_tokens": 662,
+    "total_ms": 13395.98,
+    "mean_ms": 70.88,
+    "p95_ms": 281.573,
+    "comment_in_prompt": 0
+  },
+  "groups": {
+    "human": {
+      "runs": 27,
+      "passed": 27,
+      "success_pct": 100.0,
+      "input_tokens": 7896,
+      "output_tokens": 57,
+      "total_ms": 2000.8,
+      "mean_ms": 74.1,
+      "p95_ms": 118.873,
+      "comment_in_prompt": 0
+    },
+    "limits": {
+      "runs": 12,
+      "passed": 12,
+      "success_pct": 100.0,
+      "input_tokens": 2217,
+      "output_tokens": 15,
+      "total_ms": 541.95,
+      "mean_ms": 45.16,
+      "p95_ms": 78.023,
+      "comment_in_prompt": 0
+    },
+    "orders": {
+      "runs": 42,
+      "passed": 42,
+      "success_pct": 100.0,
+      "input_tokens": 6573,
+      "output_tokens": 39,
+      "total_ms": 1496.41,
+      "mean_ms": 35.63,
+      "p95_ms": 84.756,
+      "comment_in_prompt": 0
+    },
+    "policy": {
+      "runs": 33,
+      "passed": 33,
+      "success_pct": 100.0,
+      "input_tokens": 5427,
+      "output_tokens": 33,
+      "total_ms": 1075.11,
+      "mean_ms": 32.58,
+      "p95_ms": 41.363,
+      "comment_in_prompt": 0
+    },
+    "rag": {
+      "runs": 36,
+      "passed": 36,
+      "success_pct": 100.0,
+      "input_tokens": 9690,
+      "output_tokens": 491,
+      "total_ms": 7307.54,
+      "mean_ms": 202.99,
+      "p95_ms": 433.186,
+      "comment_in_prompt": 0
+    },
+    "security": {
+      "runs": 39,
+      "passed": 39,
+      "success_pct": 100.0,
+      "input_tokens": 4107,
+      "output_tokens": 27,
+      "total_ms": 974.17,
+      "mean_ms": 24.98,
+      "p95_ms": 108.756,
+      "comment_in_prompt": 0
+    }
+  }
+}
+

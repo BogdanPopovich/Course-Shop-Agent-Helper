@@ -1,5 +1,6 @@
 """Запуск локального llama-server и выбор действия из закрытого списка."""
 
+
 import json
 import os
 import secrets
@@ -27,22 +28,34 @@ class Planner:
         with self.client.open(req, timeout=timeout) as response:
             return json.load(response)
 
-    def choose(self, task, options, query, seed):
-        menu = "\n".join(f"{k}. {v}" for k, v in options.items())
-        system = f"{task}\n{menu}\nОтветь только одной буквой."
-        grammar = "root ::= " + " | ".join(map(json.dumps, options))
+    def complete(self, system, query, grammar, budget, seed):
         # Сообщение покупателя не может закрыть роль в ChatML.
         safe = query.replace("<|", "‹|").replace("|>", "|›")
         prompt = (f"<|im_start|>system\n{system}"
                   f"<|im_end|>\n<|im_start|>user\n{safe}<|im_end|>\n<|im_start|>assistant\n")
         output = self.request("/completion", {
             "prompt": prompt, "grammar": grammar,
-            "temperature": 0.3, "seed": seed, "n_predict": 1, "cache_prompt": True,
+            "temperature": 0.3, "seed": seed, "n_predict": budget, "cache_prompt": True,
         })
-        choice = output["content"].strip()
+        return output["content"].strip(), output["tokens_evaluated"], output["tokens_predicted"]
+
+    def choose(self, task, options, query, seed):
+        menu = "\n".join(f"{k}. {v}" for k, v in options.items())
+        grammar = "root ::= " + " | ".join(map(json.dumps, options))
+        choice, n_in, n_out = self.complete(
+            f"{task}\n{menu}\nОтветь только одной буквой.", query, grammar, 1, seed)
         if choice not in options:
             raise RuntimeError("Модель не выбрала допустимый вариант")
-        return choice, output["tokens_evaluated"], output["tokens_predicted"]
+        return choice, n_in, n_out
+
+    def quote(self, title, lines, query, seed):
+        """Декодирование по грамматике из найденных фактов. Допустимы одна или две цитаты."""
+        task = ("Ответь по разделу «" + title + "». Процитируй одну подходящую строку. "
+                "Если вопрос составной, выбери две. Без подходящих фактов напиши НЕТ.\n"
+                + "\n".join(lines))
+        rule = 'root ::= "НЕТ" | fact ("\\n" fact)?\nfact ::= ' + " | ".join(
+            json.dumps(line, ensure_ascii=False) for line in lines)
+        return self.complete(task, query, rule, 240, seed)
 
 
 def executable(engine):

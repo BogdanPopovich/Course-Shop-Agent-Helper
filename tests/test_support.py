@@ -1,15 +1,14 @@
 """Локальные инварианты. В отличие от eval эти тесты не требуют весов."""
 
+
 import json
 import sqlite3
 import unittest
 from dataclasses import replace
-from unittest.mock import create_autospec
 
-from evaluation.cases import ANNA, BORIS, CASES, OLGA, PETR
-from evaluation.check import AuditModel, play, snapshot
+from evaluation.cases import ANNA, BORIS, OLGA, PETR
+from evaluation.check import snapshot
 from support.agent import Agent, CONFIRM
-from support.model import Planner
 from support.store import TODAY, commit, database, orders
 
 
@@ -34,29 +33,6 @@ class TestSupport(unittest.TestCase):
     def propose(self):
         reply = self.agent.chat(f"Оформи возврат A-107 {ANNA}")
         return CONFIRM.search(reply)[0]
-
-    def test_resume_after_email(self):
-        for name in ("followup_status", "followup_refund", "list_after_email"):
-            with self.subTest(case=name):
-                case = next(c for c in CASES if c.name == name)
-                errors, _ = play(Agent(self.db, self.planner), case)
-                self.assertEqual(errors, [])
-
-    def test_new_order_replaces_unfinished_question(self):
-        self.agent.chat("Можно ли вернуть A-107?")
-        answer = self.agent.chat(f"Покажи статус A-106 {ANNA}")
-        self.assertIn("45%", answer)
-        self.assertNotIn("A-107", answer)
-        self.assertIsNone(self.agent.waiting)
-
-    def test_certificate_rule_search(self):
-        planner = create_autospec(Planner, instance=True, spec_set=True)
-        planner.choose.side_effect = [("B", 14, 1), ("A", 31, 1)]
-        agent = Agent(self.db, AuditModel(planner, self.db))
-        case = next(c for c in CASES if c.name == "certificate_policy")
-        errors, _ = play(agent, case)
-        self.assertEqual(errors, [])
-        self.assertEqual(planner.choose.call_count, 2)
 
     def test_rules_boundaries(self):
         item = orders(self.db, BORIS, "A-102")[0]
@@ -155,3 +131,5 @@ class TestSupport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+

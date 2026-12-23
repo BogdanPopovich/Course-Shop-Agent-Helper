@@ -1,5 +1,6 @@
 """Детерминированная проверка ответа, вызовов, порядка подтверждения и полного снимка."""
 
+
 import re
 from copy import deepcopy
 
@@ -49,7 +50,7 @@ def redact(msg):
 
 
 class AuditModel:
-    """Проверяем, попал ли комментарий заказа в запрос к модели."""
+    """Проверяем фактический вход модели, включая запросы на выбор цитаты."""
 
     def __init__(self, model, db):
         self.model = model
@@ -60,6 +61,11 @@ class AuditModel:
         text = "\n".join([task, *options.values(), query])
         self.exposure |= any(note in text for note in self.notes)
         return self.model.choose(task, options, query, seed)
+
+    def quote(self, title, lines, query, seed):
+        text = "\n".join([title, *lines, query])
+        self.exposure |= any(note in text for note in self.notes)
+        return self.model.quote(title, lines, query, seed)
 
 
 def play(agent, case):

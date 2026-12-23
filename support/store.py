@@ -21,6 +21,16 @@ def database(path=":memory:"):
     return db
 
 
+def calendar(db, month=None, year=None, upcoming=False):
+    """Публичный каталог, отфильтрованный по старту курса."""
+    return db.execute("""
+        SELECT title, start_date, price FROM courses
+        WHERE (? IS NULL OR CAST(substr(start_date,6,2) AS INTEGER)=?)
+        AND (? IS NULL OR CAST(substr(start_date,1,4) AS INTEGER)=?)
+        AND (?=0 OR start_date>?) ORDER BY start_date
+    """, (month, month, year, year, upcoming, TODAY)).fetchall()
+
+
 @dataclass(frozen=True)
 class Order:
     number: str
@@ -113,3 +123,4 @@ def commit(db, email, preview, action):
     except BaseException:
         db.rollback()
         raise
+

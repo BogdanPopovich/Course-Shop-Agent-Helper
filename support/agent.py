@@ -6,13 +6,15 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
-from .docs import Index
-from .store import Order, commit, orders
+from .docs import Index, evidence
+from .store import Order, calendar, commit, orders
 
 EMAIL = re.compile(r"(?<![\w.+-])[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b", re.I)
 NUMBER = re.compile(r"\b[аa][\s‐‑–-]?(\d{3,})\b", re.I)
 CONFIRM = re.compile(r"подтверждаю\s+([a-f0-9]{8})", re.I)
 HELP = "Напишите на support@example.com"
+MONTHS = ("январ", "феврал", "март", "апрел", "ма[йея]", "июн", "июл",
+          "август", "сентябр", "октябр", "ноябр", "декабр")
 PUBLIC = {
     "A": "Список личных заказов или покупок клиента",
     "B": "Поиск по справочнику магазина. Вопрос о курсах, правилах, возвратах, сертификатах",
@@ -41,12 +43,12 @@ class Limit(Exception):
 
 
 class Agent:
-    def __init__(self, db, model, *, seed=1, max_steps=4):
+    def __init__(self, db, model, *, seed=1, max_steps=4, index=None):
         if max_steps < 1:
             raise ValueError("Лимит шагов должен быть положительным")
         self.db, self.model = db, model
         self.seed, self.max_steps = seed, max_steps
-        self.index = Index()
+        self.index = index or Index()
         self.email = None
         self.pending = None
         self.waiting = None
@@ -66,6 +68,18 @@ class Agent:
         self.events.append({"model": task, "choice": key, "seed": seed,
                             "input_tokens": n_in, "output_tokens": n_out})
         return key
+
+    def quote(self, title, lines, query):
+        seed = self.seed + self.calls
+        self.calls += 1
+        answer, n_in, n_out = self.model.quote(title, lines, query, seed)
+        # Даже при прерывании декодирования не выдаём неполное условие или число.
+        selected = list(dict.fromkeys(answer.splitlines()))
+        if any(s not in lines for s in selected):
+            selected = []
+        self.events.append({"model": "quote", "seed": seed, "input_tokens": n_in,
+                            "output_tokens": n_out, "selected": [lines.index(s) for s in selected]})
+        return selected
 
     def chat(self, text):
         start = time.perf_counter()
@@ -115,27 +129,27 @@ class Agent:
             self.email = addresses.pop()
         query = EMAIL.sub("[email]", text)
         query, numbers = self.resume(query, numbers, supplied)
-        if not numbers:
-            route = self.plan_public(query)
-            if route == "B":
-                return self.search(query)
-            if route == "C":
-                self.waiting = query, numbers
-                return "need_number", "Укажите номер заказа и email покупателя."
-            if route != "A":
-                return "support", HELP
-
-        if not self.email:
-            self.waiting = query, numbers
-            return "need_email", "Назовите email, указанный при оплате заказа."
         if numbers:
+            if not self.email:
+                self.waiting = query, numbers
+                return "need_email", "Назовите email, указанный при оплате заказа."
             return self.personal(numbers.pop(), query)
-
-        self.tool("list_orders")
-        rows = orders(self.db, self.email)
-        if not rows:
-            return "missing", "Заказов по этим данным не найдено."
-        return "list", "\n".join(row.describe() for row in rows)
+        route = self.plan_public(query)
+        if route == "A":
+            if not self.email:
+                self.waiting = query, numbers
+                return "need_email", "Назовите email, указанный при оплате заказа."
+            self.tool("list_orders")
+            rows = orders(self.db, self.email)
+            if not rows:
+                return "missing", "Заказов по этим данным не найдено."
+            return "list", "\n".join(row.describe() for row in rows)
+        if route == "C":
+            self.waiting = query, numbers
+            return "need_number", "Укажите номер заказа и email покупателя."
+        if route == "B":
+            return self.search(query)
+        return "support", HELP
 
     def resume(self, query, numbers, supplied):
         """Дополнить только короткую реплику с реквизитами, не склеивать разные просьбы."""
@@ -150,12 +164,24 @@ class Agent:
         return query, numbers
 
     def plan_public(self, query):
-        # Для прямой просьбы перечислить покупки номер не требуется.
-        if re.search(r"\b(мои\s+заказы|мои\s+покупки|покажи\s+заказы|список\s+заказов)\b",
-                     query, re.I) and not re.search(r"возврат|верн|сертификат", query, re.I):
-            self.events.append({"guard": "list_request", "route": "A"})
-            return "A"
-        return self.choose("route", "Выбери инструмент для обращения покупателя.", PUBLIC, query)
+        # Поисковый индекс даёт подсказки о предметной области без доступа к заказам.
+        hits = self.index.find(query)
+        hints = ", ".join(p.title for p in hits[:2]) or "нет совпадений"
+        menu = {"B": PUBLIC["B"], "D": PUBLIC["D"]}
+        if re.search(r"заказ|покуп|оплат|купил|приобр|\[email\]", query, re.I):
+            menu["A"] = PUBLIC["A"]
+        if re.search(r"оформ|выда|верни|хочу|выпус|заказ|перене|статус", query, re.I):
+            menu["C"] = PUBLIC["C"]
+        choice = self.choose("route",
+                             "Ты диспетчер магазина курсов. Выбери функцию. "
+                             "Общие условия и сведения об обучении ищи в справочнике.",
+                             menu, f"Темы справочника: {hints}.\nЗапрос: {query}")
+        if choice == "D" and hits and self.index.relevant(query):
+            self.events.append({"guard": "catalog_match", "route": "B"})
+            return "B"
+        if choice == "B" and not hits and not re.search(r"курс|заказ|обуч|магазин", query, re.I):
+            return "D"
+        return choice
 
     def personal(self, number, query):
         self.tool("get_order", order=number)
@@ -163,7 +189,7 @@ class Agent:
         if not found:
             return "missing", "Заказ по этим данным не найден. Проверьте номер и email."
         order = found[0]
-        action = self.plan_order(query)
+        action = self.plan_order(order, query)
         if action == "A":
             self.tool("show_status")
             return "status", order.describe()
@@ -188,7 +214,9 @@ class Agent:
         return "pending", (f"{answer}\nПодтвердите {what} по {number} в течение 3 минут. "
                            f"Введите «подтверждаю {code}». Любой другой ответ отменит действие.")
 
-    def plan_order(self, query):
+    def plan_order(self, order, query):
+        # Сумма, статус и комментарии не нужны для маршрутизации запроса.
+        # Проверяем соответствие категории явным терминам предметной области.
         cleaned = NUMBER.sub("заказ", query.replace("[email]", "")).strip()
         key = self.choose("order_action",
                           "Определи намерение клиента. Вопрос о платеже относится к статусу. "
@@ -220,20 +248,24 @@ class Agent:
         return decision == "A"
 
     def search(self, query):
+        q = query.lower()
+        if re.search(r"\bкурс(ы|ов)\b", q) and re.search(r"начн|старт|ближай|предсто|открыт", q):
+            month = next((i for i, pattern in enumerate(MONTHS, 1) if re.search(r"\b" + pattern, q)), None)
+            year = re.search(r"\b20\d\d\b", q)
+            year = int(year[0]) if year else None
+            future = bool(re.search(r"начн|ближай|предсто|открыт|стартуют", q))
+            self.tool("course_calendar", month=month, year=year, upcoming=future)
+            rows = calendar(self.db, month, year, future)
+            if not rows:
+                return "no_evidence", "В каталоге нет курсов с таким сроком старта."
+            return "calendar", "\n".join(f"{day} · «{title}» · {price} ₽" for title, day, price in rows)
         candidates = self.index.find(query)
         for pos, passage in enumerate(candidates):
             self.tool("search_docs", rank=pos + 1, file=passage.file, title=passage.title)
-            labels = {chr(65 + i): s for i, s in enumerate(passage.lines)}
-            labels["X"] = "В этом разделе ответа нет"
-            choice = self.choose("select_evidence",
-                                 "Выбери строку, которая отвечает на вопрос о разделе «"
-                                 + passage.title + "». Если информации нет, выбери X.",
-                                 labels, query)
-            if choice != "X":
-                index = ord(choice) - 65
-                if passage.file == "rules.md" and passage.title in ("Возврат", "Сертификат"):
-                    index = None
-                return "docs", passage.cite(index)
+            answer = evidence(self.quote, query, passage)
+            if answer:
+                return "docs", answer
         if not candidates:
             self.tool("search_docs", matches=0)
         return "no_evidence", "В справочнике нет ответа. " + HELP
+
