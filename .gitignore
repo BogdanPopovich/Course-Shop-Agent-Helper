@@ -1,0 +1,12 @@
+.venv/
+.runtime/
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+.env
+tmp/
+logs/
+results/
+*.zip
+project.pdf
