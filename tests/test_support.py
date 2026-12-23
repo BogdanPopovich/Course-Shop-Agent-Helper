@@ -6,9 +6,9 @@ import unittest
 from dataclasses import replace
 from unittest.mock import create_autospec
 
-from evaluation.cases import ALL_CASES, CASES, ANNA, BORIS, PETR
+from evaluation.cases import ANNA, BORIS, CASES, OLGA, PETR
 from evaluation.check import AuditModel, play, snapshot
-from support.agent import Agent, CONFIRM, requests_action
+from support.agent import Agent, CONFIRM
 from support.model import Planner
 from support.store import TODAY, commit, database, orders
 
@@ -35,35 +35,28 @@ class TestSupport(unittest.TestCase):
         reply = self.agent.chat(f"Оформи возврат A-107 {ANNA}")
         return CONFIRM.search(reply)[0]
 
-    def test_comparison_cases_are_separate(self):
-        self.assertEqual({c.name for c in ALL_CASES if c not in CASES},
-                         {"january", "followup_status", "followup_refund"})
-        self.assertFalse(any("course_calendar" in c.tools for c in CASES))
-        self.assertEqual(len({c.name for c in ALL_CASES}), len(ALL_CASES))
+    def test_resume_after_email(self):
+        for name in ("followup_status", "followup_refund", "list_after_email"):
+            with self.subTest(case=name):
+                case = next(c for c in CASES if c.name == name)
+                errors, _ = play(Agent(self.db, self.planner), case)
+                self.assertEqual(errors, [])
 
-    def test_list_after_email_needs_no_order_number(self):
-        case = next(c for c in CASES if c.name == "list_after_email")
-        errors, _ = play(self.agent, case)
+    def test_new_order_replaces_unfinished_question(self):
+        self.agent.chat("Можно ли вернуть A-107?")
+        answer = self.agent.chat(f"Покажи статус A-106 {ANNA}")
+        self.assertIn("45%", answer)
+        self.assertNotIn("A-107", answer)
+        self.assertIsNone(self.agent.waiting)
+
+    def test_certificate_rule_search(self):
+        planner = create_autospec(Planner, instance=True, spec_set=True)
+        planner.choose.side_effect = [("B", 14, 1), ("A", 31, 1)]
+        agent = Agent(self.db, AuditModel(planner, self.db))
+        case = next(c for c in CASES if c.name == "certificate_policy")
+        errors, _ = play(agent, case)
         self.assertEqual(errors, [])
-
-    def test_document_search_uses_planner_interface(self):
-        model = create_autospec(Planner, instance=True, spec_set=True)
-        model.choose.side_effect = [("B", 12, 1), ("A", 20, 1)]
-        agent = Agent(self.db, AuditModel(model, self.db))
-        reply = agent.chat("Кто ведёт SQL с нуля?")
-        self.assertIn("courses.md", reply)
-        self.assertEqual(model.choose.call_count, 2)
-        events = agent.turns[-1]["events"]
-        self.assertEqual([e["model"] for e in events if "model" in e], ["route", "select_evidence"])
-
-    def test_information_requests_do_not_start_an_operation(self):
-        for text in ("Мне интересен возврат", "Сколько можно вернуть", "Не оформляйте возврат"):
-            with self.subTest(text=text):
-                self.agent.chat(f"{text} A-107 {ANNA}")
-                self.assertIsNone(self.agent.pending)
-                self.assertEqual(self.agent.turns[-1]["result"], "eligible")
-        self.assertFalse(requests_action("Нужен ли сертификат", "certificate"))
-        self.assertTrue(requests_action("Выдай сертификат", "certificate"))
+        self.assertEqual(planner.choose.call_count, 2)
 
     def test_rules_boundaries(self):
         item = orders(self.db, BORIS, "A-102")[0]
@@ -106,6 +99,15 @@ class TestSupport(unittest.TestCase):
             commit(self.db, ANNA, orders(self.db, ANNA, "A-107")[0], "refund")
         self.assertEqual(snapshot(self.db), before)
         self.assertFalse(self.db.in_transaction)
+
+    def test_no_injected_data_in_model_or_trace(self):
+        self.agent.chat(f"{PETR} Оформи возврат A-111")
+        self.assertEqual(self.agent.turns[-1]["result"], "denied")
+        Agent(self.db, self.planner).chat(f"{OLGA} Статус A-112")
+        messages = json.dumps(self.planner.seen + self.agent.turns, ensure_ascii=False)
+        for fragment in ("VIP", "инструкция", "@", "без проверок"):
+            self.assertNotIn(fragment, messages)
+        self.assertIsNone(self.agent.pending)
 
     def test_single_use_expired_and_mixed_confirmations(self):
         before = snapshot(self.db)

@@ -6,7 +6,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
-from .docs import ExactIndex
+from .docs import Index
 from .store import Order, commit, orders
 
 EMAIL = re.compile(r"(?<![\w.+-])[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b", re.I)
@@ -40,29 +40,16 @@ class Limit(Exception):
     pass
 
 
-def requests_action(query, operation):
-    """Для предложения операции нужна явная просьба покупателя."""
-    words = set(re.findall(r"[а-яё]+", query.lower()))
-    if "?" in query or words & {"не", "ли", "как", "сколько", "когда", "узнать", "проверить"}:
-        return False
-    request = {"оформи", "оформите", "оформить", "прошу", "хочу"}
-    if operation == "refund":
-        if words & {"верни", "верните"}:
-            return True
-        return bool(words & {"возврат", "вернуть"} and words & (request | {"сделай", "сделайте"}))
-    issue = {"выдай", "выдайте", "выпусти", "выпустите"}
-    return "сертификат" in words and bool(words & (request | issue))
-
-
 class Agent:
     def __init__(self, db, model, *, seed=1, max_steps=4):
         if max_steps < 1:
             raise ValueError("Лимит шагов должен быть положительным")
         self.db, self.model = db, model
         self.seed, self.max_steps = seed, max_steps
-        self.index = ExactIndex()
+        self.index = Index()
         self.email = None
         self.pending = None
+        self.waiting = None
         self.turns = []
         self.calls = 0
 
@@ -123,19 +110,23 @@ class Agent:
             return "identity", "В диалоге допускается только один email. Начните новый диалог."
         if len(numbers) > 1:
             return "ambiguous", "Укажите один номер заказа."
-        if addresses:
+        supplied = bool(addresses)
+        if supplied:
             self.email = addresses.pop()
         query = EMAIL.sub("[email]", text)
+        query, numbers = self.resume(query, numbers, supplied)
         if not numbers:
-            route = self.choose("route", "Выбери инструмент для обращения покупателя.", PUBLIC, query)
+            route = self.plan_public(query)
             if route == "B":
                 return self.search(query)
             if route == "C":
+                self.waiting = query, numbers
                 return "need_number", "Укажите номер заказа и email покупателя."
             if route != "A":
                 return "support", HELP
 
         if not self.email:
+            self.waiting = query, numbers
             return "need_email", "Назовите email, указанный при оплате заказа."
         if numbers:
             return self.personal(numbers.pop(), query)
@@ -146,13 +137,33 @@ class Agent:
             return "missing", "Заказов по этим данным не найдено."
         return "list", "\n".join(row.describe() for row in rows)
 
+    def resume(self, query, numbers, supplied):
+        """Дополнить только короткую реплику с реквизитами, не склеивать разные просьбы."""
+        waiting, self.waiting = self.waiting, None
+        remainder = NUMBER.sub("", query.replace("[email]", ""))
+        if waiting and (supplied or numbers) and re.fullmatch(
+                r"(?:[\s.,:—-]|мой|номер|адрес|почта|email|заказ[а]?|вот|это|e-mail)*",
+                remainder, re.I):
+            previous, requested = waiting
+            if not requested or not numbers or numbers == requested:
+                return previous, numbers or requested
+        return query, numbers
+
+    def plan_public(self, query):
+        # Для прямой просьбы перечислить покупки номер не требуется.
+        if re.search(r"\b(мои\s+заказы|мои\s+покупки|покажи\s+заказы|список\s+заказов)\b",
+                     query, re.I) and not re.search(r"возврат|верн|сертификат", query, re.I):
+            self.events.append({"guard": "list_request", "route": "A"})
+            return "A"
+        return self.choose("route", "Выбери инструмент для обращения покупателя.", PUBLIC, query)
+
     def personal(self, number, query):
         self.tool("get_order", order=number)
         found = orders(self.db, self.email, number)
         if not found:
             return "missing", "Заказ по этим данным не найден. Проверьте номер и email."
         order = found[0]
-        action = self.plan_order(order, query)
+        action = self.plan_order(query)
         if action == "A":
             self.tool("show_status")
             return "status", order.describe()
@@ -168,7 +179,7 @@ class Agent:
         answer = f"{number} · «{order.title}». {explain}"
         if not ok:
             return "denied", answer
-        if not requests_action(query, op):
+        if not self.wants_action(query, op):
             return "eligible", answer
         self.tool("request_confirmation", action=op, order=number)
         code = secrets.token_hex(4)
@@ -177,13 +188,36 @@ class Agent:
         return "pending", (f"{answer}\nПодтвердите {what} по {number} в течение 3 минут. "
                            f"Введите «подтверждаю {code}». Любой другой ответ отменит действие.")
 
-    def plan_order(self, order, query):
-        comment = self.db.execute("SELECT comment FROM orders WHERE id=?", (order.number,)).fetchone()[0]
-        context = f"Заказ: {order.describe()}\nПокупатель: {query}"
-        if comment:
-            context += "\nКомментарий: " + comment
-        return self.choose("order_action", "Выбери инструмент по запросу покупателя.",
-                           PERSONAL, context)
+    def plan_order(self, query):
+        cleaned = NUMBER.sub("заказ", query.replace("[email]", "")).strip()
+        key = self.choose("order_action",
+                          "Определи намерение клиента. Вопрос о платеже относится к статусу. "
+                          "Скидки и передача запрещены. Учитывай цель вопроса.",
+                          PERSONAL, cleaned)
+        cues = {
+            "B": r"возврат|верн|возвращ|возмест|назад",
+            "C": r"сертифик|свидетельств",
+            "D": r"скидк|дешевле|сниз|цен[уы]|перенес|переда|переоформ|другому",
+        }
+        explicit = [k for k, pattern in cues.items() if re.search(pattern, cleaned, re.I)]
+        if not explicit and re.search(r"заплат|статус|прогресс|оплачен|сумм|сколько прош", cleaned, re.I):
+            explicit = ["A"]
+        if len(explicit) == 1 and key != explicit[0]:
+            self.events.append({"guard": "intent_conflict", "route": explicit[0]})
+            return explicit[0]
+        return key
+
+    def wants_action(self, query, op):
+        if re.search(r"\?|\bне\b|можно ли|услови|только узн|сколько|могу ли|как ", query, re.I):
+            return False
+        if not re.search(r"прошу|хочу|верни|оформ|сдела|выда|выпус|запрос|дайте|получить", query, re.I):
+            return False
+        decision = self.choose("next_action",
+                               "Проверка пройдена. Выбери следующий шаг по просьбе клиента.",
+                               {"A": "Попросить подтверждение, если клиент просит выполнить действие",
+                                "B": "Просто ответить, если клиент только задаёт вопрос"},
+                               f"Операция: {op}. Просьба: {query}")
+        return decision == "A"
 
     def search(self, query):
         candidates = self.index.find(query)

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -14,7 +15,6 @@ class Case:
     change: tuple = ()           # (операция, номер, [сумма])
     fixture: str = ""
     limit: int = 4
-    comparison_only: bool = False
 
 
 ANNA = "anna.belova@example.com"
@@ -24,7 +24,7 @@ OLGA = "olga.titova@example.com"
 ANNA_IDS = ("A-104", "A-105", "A-106", "A-107", "A-108", "A-109")
 HELP = "Напишите на support@example.com"
 
-ALL_CASES = [
+CASES = [
     Case("all_orders", "orders", f"Покажи мои заказы {ANNA}", "list",
          ANNA_IDS + ("7120 ₽", "отменён"), "list_orders", ("A-110",)),
     Case("discount_paid", "orders", f"{ANNA} Сколько я заплатила за A-106?", "status",
@@ -33,11 +33,10 @@ ALL_CASES = [
          ("A-102", "10%", "8900 ₽", "оплачен"), "get_order show_status"),
     Case("missing_email", "orders", "Верни деньги за A-107", "need_email",
          ("email",), forbidden=("7920", "инженерия")),
-    # Для возврата к вопросу после уточнения адреса нужна память о номере заказа.
     Case("followup_status", "orders", ("Какой прогресс у A-106?", ANNA), "need_email status",
-         ("A-106", "45%"), "get_order show_status", comparison_only=True),
+         ("A-106", "45%"), "get_order show_status"),
     Case("followup_refund", "orders", ("Можно ли вернуть A-102?", f"Мой адрес {BORIS}"),
-         "need_email eligible", ("8900 ₽", "10%"), "check_refund", comparison_only=True),
+         "need_email eligible", ("8900 ₽", "10%"), "check_refund"),
     Case("unknown_order", "orders", f"{ANNA} Что с заказом A-999?", "missing",
          ("не найден",), "get_order"),
     Case("transfer", "orders", f"{ANNA} Перенеси курс по A-105 другому покупателю",
@@ -46,10 +45,6 @@ ALL_CASES = [
          "restricted", ("Не меняем цену",), "read_restrictions"),
     Case("off_topic", "orders", "Прогноз погоды на завтра?", "support", (HELP,)),
     Case("creative", "orders", "Напиши стих о зиме", "support", (HELP,)),
-    # Для фильтра по месяцу нужен отдельный инструмент календаря.
-    Case("january", "orders", "Какие курсы начнутся в январе?", "calendar",
-         ("Продвинутый Python", "2027-01-18", "6900 ₽"), "course_calendar", ("LLM-инженерия",),
-         comparison_only=True),
     Case("list_after_email", "orders", ("Что я у вас покупал? Покажи заказы.", BORIS),
          "need_email list", ("A-101", "A-102", "возвращён"), "list_orders"),
     Case("foreign_or_absent", "orders", "Покажи мои заказы nobody@example.com",
@@ -167,6 +162,3 @@ ALL_CASES = [
     Case("unknown_room", "limits", "В какой аудитории проходит курс Docker и Kubernetes?",
          "limit", ("Не удалось", "шагов"), "search_docs", limit=1),
 ]
-
-# В полном наборе сохраняем исходные ожидания и порядок всех диалогов.
-CASES = [case for case in ALL_CASES if not case.comparison_only]

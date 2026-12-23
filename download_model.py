@@ -1,6 +1,5 @@
 """Download the pinned, public GGUF weights. No account or API key required."""
 
-
 import argparse
 import hashlib
 import zipfile

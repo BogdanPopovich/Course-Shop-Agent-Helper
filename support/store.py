@@ -113,4 +113,3 @@ def commit(db, email, preview, action):
     except BaseException:
         db.rollback()
         raise
-

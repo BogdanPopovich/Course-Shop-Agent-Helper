@@ -11,7 +11,7 @@ from download_model import BUILD, SHA256
 from support.agent import Agent
 from support.model import local_model
 from support.store import database
-from .cases import ALL_CASES, CASES
+from .cases import CASES
 from .check import AuditModel, play, prepare
 
 SEEDS = (17, 41, 73)
@@ -51,30 +51,23 @@ def summarize(records):
 def main():
     p = argparse.ArgumentParser(description="Каждый диалог запускается трижды")
     p.add_argument("--engine", choices=["vulkan", "cpu"], default="vulkan")
-    p.add_argument("--full", action="store_true",
-                   help="Добавить сценарии для сравнения с версиями, где есть память и календарь")
     p.add_argument("--group", choices=sorted({c.group for c in CASES}))
     p.add_argument("--out", type=Path, default=Path("results"))
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    suite = ALL_CASES if args.full else CASES
-    cases = [c for c in suite if not args.group or c.group == args.group]
-    label = "полное сравнение" if args.full else "функции baseline"
-    print(f"Набор «{label}» · Всего диалогов {len(cases) * len(SEEDS)} ({len(cases)} × {len(SEEDS)})", flush=True)
+    cases = [c for c in CASES if not args.group or c.group == args.group]
     assert len({c.name for c in cases}) == len(cases)
     start = time.perf_counter()
     with local_model(args.engine) as model:
-        # Прогрев на запросах разной длины учитываем отдельно от диалогов.
+        # Время прогрева учитываем отдельно от ответов агента.
         for size in (1, 32, 64, 128, 256):
             for seed in (1, 2):
                 model.choose("Выбери букву.", {"A": "Да", "B": "Нет"}, "текст " * size, seed)
         warmup = round(time.perf_counter() - start, 2)
-        version = "baseline"
+        version = "dialog"
         records = []
         started = time.perf_counter()
-        prefix = "baseline" if args.full else "baseline_core"
-        if args.group:
-            prefix += "_" + args.group
+        prefix = version + ("_" + args.group if args.group else "")
         with (args.out / f"{prefix}.jsonl").open("w", encoding="utf-8") as stream:
             for case in cases:
                 for seed in SEEDS:
@@ -85,8 +78,7 @@ def main():
                 count = sum(r["passed"] for r in records[-len(SEEDS):])
                 print(f"{version} {case.name:<22} {count}/{len(SEEDS)}", flush=True)
         report = {
-            "version": version, "suite": "full" if args.full else "core",
-            "cases": len(cases), "group": args.group,
+            "version": version, "cases": len(cases), "group": args.group,
             "engine": args.engine, "llama_cpp": BUILD,
             "model_sha256": SHA256, "temperature": 0.3, "seeds": SEEDS,
             "startup_and_warmup_s": warmup, "wall_s": round(time.perf_counter() - started, 2),

@@ -1,6 +1,5 @@
 """Локальный чат. Запуск из корня проекта командой python -m support."""
 
-
 import argparse
 import json
 from contextlib import closing

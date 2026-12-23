@@ -34,21 +34,24 @@ def words(text):
                                         "как", "не", "за", "от", "или", "об", "во", "мне"}}
 
 
-class ExactIndex:
+class Index:
     def __init__(self):
         self.passages = list(read_docs())
         self.rows = [(words(p.title), words(" ".join(p.lines))) for p in self.passages]
+        self.headings = {w for title, _ in self.rows for w in title if len(w) >= 5}
         df = Counter(w for title, body in self.rows for w in title | body)
         self.idf = {w: math.log(1 + len(self.rows) / n) for w, n in df.items()}
 
     def find(self, query):
         tokens = words(query)
-
-        def score(i):
-            title, body = self.rows[i]
-            return sum(self.idf[t] * (4 if t in title else 1)
-                       for t in sorted(tokens & (title | body)))
-
-        scores = [score(i) for i in range(len(self.rows))]
-        matches = (i for i, value in enumerate(scores) if value > 0)
-        return [self.passages[i] for i in sorted(matches, key=scores.__getitem__, reverse=True)]
+        # Учитываем падежные окончания, только если основа уже есть в заголовках.
+        stems = {word.removesuffix(end) for word in tokens for end in ("а", "у", "е", "ом")}
+        tokens.update(stems & self.headings)
+        matches = []
+        for passage, (title, body) in zip(self.passages, self.rows):
+            common = tokens & (title | body)
+            if common:
+                score = sum(self.idf[t] * (4 if t in title else 1) for t in sorted(common))
+                matches.append((score, passage))
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return [passage for _, passage in matches]
